@@ -47,36 +47,44 @@ class LazyClient:
 def safe_error(exc: Exception) -> ToolError:
     """Map error types/status codes; never interpolate exception or vendor text."""
     if isinstance(exc, ConfigError):
-        return ToolError(CONFIGURATION_HELP)
+        return ToolError("VALIDATION_ERROR: " + CONFIGURATION_HELP)
     if isinstance(exc, Elite3EAPIError):
         status = exc.status_code
         if status == 401:
-            message = "Authentication failed. Check credentials with elite3e-mcp-setup."
+            message = "AUTH_FAILED: Authentication failed. Check credentials via elite3e-mcp-setup."
         elif status == 403:
-            message = "Access denied. Check account permissions and API scopes for this operation."
+            message = "PERMISSION_DENIED: Access denied. Check account permissions and API scopes."
         elif status == 404:
-            message = "Resource not found. Check the record ID and account access."
+            message = "NOT_FOUND: Resource not found. Check the record ID and account access."
+        elif status in (405, 501):
+            message = "UNSUPPORTED: Operation unavailable. Check the tenant's supported operations."
         elif status == 429:
-            message = "Rate limit reached. Wait before retrying; check any write result first."
-        elif isinstance(status, int) and 500 <= status <= 599:
-            message = "Service unavailable. Check whether any write completed before retrying."
+            message = "RATE_LIMITED: Rate limit reached. Wait and check any write before retrying."
+        elif status in (408, 504):
+            message = "TIMEOUT: Request timed out. Check the write outcome before retrying."
+        elif status in (400, 409, 422):
+            message = "VALIDATION_ERROR: Request rejected. Check inputs against the tenant schema."
         else:
-            message = "Request rejected or response invalid. Check inputs and API configuration."
+            message = (
+                "UPSTREAM_ERROR: Service failure or invalid response. "
+                "Check whether any write completed before retrying."
+            )
         return ToolError(message)
+    if isinstance(exc, httpx.TimeoutException):
+        return ToolError("TIMEOUT: Request timed out. Check the write outcome before retrying.")
     if isinstance(exc, httpx.RequestError):
         return ToolError(
-            "Connection failed; the operation outcome may be unknown. "
+            "UPSTREAM_ERROR: Connection failed. "
             "Check connectivity and whether any write completed before retrying."
         )
     if type(exc) is ToolError:
         return exc
     if isinstance(exc, ValueError):
         return ToolError(
-            "Invalid tool input or response. Check the tool schema and supplied values."
+            "VALIDATION_ERROR: Invalid input. Check the tool schema and supplied values."
         )
     return ToolError(
-        "The operation could not be completed. Check configuration and service availability; "
-        "check whether any write completed before retrying."
+        "UPSTREAM_ERROR: Operation failed. Check service availability and any write result."
     )
 
 
@@ -84,6 +92,11 @@ class SafeMCPServer(MCPServer):
     """Translate failures before the SDK logs or returns their private details."""
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+        # The SDK can parse JSON strings and coerce booleans before dispatch.
+        if "confirm" in arguments and not isinstance(arguments["confirm"], bool):
+            raise ToolError("VALIDATION_ERROR: Invalid confirm. Supply a JSON boolean.")
+        if "data_collection" in arguments and not isinstance(arguments["data_collection"], dict):
+            raise ToolError("VALIDATION_ERROR: Invalid data_collection. Supply one JSON object.")
         try:
             return await super().call_tool(name, arguments, context)
         except UnexpectedToolError as exc:

@@ -15,6 +15,8 @@ import httpx
 from elite3e_mcp.config import Settings
 
 REST_CALLS_PER_MINUTE = 30
+DEFAULT_LIMIT = 100
+REPORT_LIMIT = 500
 MAX_PAGE_SIZE = 5_000
 
 
@@ -105,22 +107,25 @@ class Elite3EClient:
         method: str,
         url: str,
         *,
-        rate_limited: bool,
+        token_request: bool = False,
         **kwargs: Any,
     ) -> httpx.Response:
-        for attempt in range(self.settings.max_retries + 1):
-            if rate_limited:
+        # A failed response to a timecard write does not mean it was rejected.
+        # Only reads and OAuth token requests are safe to replay.
+        retries = self.settings.max_retries if token_request or method == "GET" else 0
+        for attempt in range(retries + 1):
+            if not token_request:
                 await self._rate_limiter.acquire()
             try:
                 response = await self._http.request(method, url, **kwargs)
             except httpx.RequestError:
-                if attempt >= self.settings.max_retries:
+                if attempt >= retries:
                     raise
                 await asyncio.sleep(self.settings.backoff_seconds * (2**attempt))
                 continue
 
             retryable = response.status_code == 429 or response.status_code >= 500
-            if not retryable or attempt >= self.settings.max_retries:
+            if not retryable or attempt >= retries:
                 return response
 
             retry_after = response.headers.get("Retry-After")
@@ -153,7 +158,7 @@ class Elite3EClient:
             response = await self._send_with_retries(
                 "POST",
                 self.settings.token_url,
-                rate_limited=False,
+                token_request=True,
                 data=form,
                 headers={"Accept": "application/json"},
             )
@@ -231,7 +236,6 @@ class Elite3EClient:
         response = await self._send_with_retries(
             method,
             self._api_url(path_or_url),
-            rate_limited=True,
             **kwargs,
         )
         if response.is_error:
@@ -265,7 +269,7 @@ class Elite3EClient:
         items_field: str,
         next_link_field: str,
         params: Mapping[str, Any] | None = None,
-        limit: int = 100,
+        limit: int = DEFAULT_LIMIT,
     ) -> AsyncIterator[dict[str, Any]]:
         """Yield explicitly configured continuation pages without assuming 3E's link property."""
         if not 1 <= limit <= MAX_PAGE_SIZE:

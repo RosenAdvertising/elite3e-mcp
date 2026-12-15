@@ -97,8 +97,8 @@ async def test_allowlisted_header_is_sent(settings):
     "tool,arguments",
     [
         ("get_pending_timecard_template", {}),
-        ("create_pending_timecard", {"data_collection": {}, "confirm": True}),
-        ("update_pending_timecard", {"data_collection": {}, "confirm": True}),
+        ("create_pending_timecard", {"data_collection": {"id": "new"}, "confirm": True}),
+        ("update_pending_timecard", {"data_collection": {"id": "pending-1"}, "confirm": True}),
     ],
 )
 async def test_mcp_arbitrary_identity_denied(monkeypatch, tool, arguments):
