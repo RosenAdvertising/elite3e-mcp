@@ -28,12 +28,14 @@ _BILLING_FIELDS = {
     "chargeamount",
     "totalamount",
 }
-_IDENTIFIERS = {
+_TIMECARD_IDS = {
     "id",
     "pendingtimecardid",
     "timecardpendingid",
     "timependindex",
     "timecardid",
+}
+_IDENTIFIERS = _TIMECARD_IDS | {
     "timekeeper",
     "timekeepernumber",
     "timekeeperid",
@@ -43,6 +45,7 @@ _IDENTIFIERS = {
     "workdate",
 }
 _ENTRY_LISTS = {"rows", "timecards", "records", "entries"}
+_NONFINITE_STRINGS = {"nan", "inf", "-inf", "infinity", "-infinity"}
 
 
 def _billing_value(value: Any) -> str:
@@ -66,9 +69,10 @@ def review_timecard(data: dict[str, Any], *, create: bool, confirm: bool) -> dic
 
     details: list[str] = []
     has_value = False
+    has_timecard_id = False
 
     def inspect_value(value: Any, field: str = "") -> None:
-        nonlocal has_value
+        nonlocal has_value, has_timecard_id
         key = field.strip().casefold().replace("_", "")
         if key in _BILLING_FIELDS:
             details.append(f"{field}={_billing_value(value)}")
@@ -81,6 +85,8 @@ def review_timecard(data: dict[str, Any], *, create: bool, confirm: bool) -> dic
                 )
             if key in _IDENTIFIERS:
                 details.append(f"{field}={json.dumps(value, ensure_ascii=False)}")
+                if key in _TIMECARD_IDS:
+                    has_timecard_id = True
         elif key in _ENTRY_LISTS and not (
             isinstance(value, list) and len(value) == 1 and isinstance(value[0], dict) and value[0]
         ):
@@ -91,9 +97,13 @@ def review_timecard(data: dict[str, Any], *, create: bool, confirm: bool) -> dic
                     raise ToolError("VALIDATION_ERROR: Blank field name. Check the template.")
                 inspect_value(child, name)
         elif isinstance(value, list):
+            if sum(isinstance(item, dict) for item in value) > 1:
+                raise ToolError("VALIDATION_ERROR: Multiple entries. Supply one pending timecard.")
             for item in value:
                 inspect_value(item)
-        elif isinstance(value, float) and not math.isfinite(value):
+        elif (isinstance(value, float) and not math.isfinite(value)) or (
+            isinstance(value, str) and value.strip().casefold() in _NONFINITE_STRINGS
+        ):
             raise ToolError("VALIDATION_ERROR: Invalid number. Supply finite numeric values.")
         elif value is not None and str(value).strip():
             has_value = True
@@ -105,16 +115,20 @@ def review_timecard(data: dict[str, Any], *, create: bool, confirm: bool) -> dic
     if confirm:
         return None
 
-    target = "New pending timecard" if create else "Existing pending timecard"
+    if create:
+        target = "New pending timecard"
+        effect = "Create one unposted time entry."
+    elif has_timecard_id:
+        target = "Existing pending timecard"
+        effect = "Overwrite supplied fields on one unposted time entry."
+    else:
+        target = "Pending timecard (target ID not verified in recognized fields)"
+        effect = "Overwrite supplied fields on target pending timecard"
     return {
         "status": "confirmation_required",
         "action": "create_pending_timecard" if create else "update_pending_timecard",
         "target": ", ".join([target, *details]),
-        "effect": (
-            "Create one unposted time entry."
-            if create
-            else "Overwrite supplied fields on one unposted time entry."
-        ),
+        "effect": effect,
         "reversible": False,
         "retry_with": {"confirm": True},
     }

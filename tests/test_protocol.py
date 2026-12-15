@@ -47,7 +47,7 @@ async def test_hints_distinguish_reads_creation_and_overwrite() -> None:
 
 
 async def test_draft_preserves_quoted_user_data_and_decimal_hours() -> None:
-    narrative = 'Review "revised" agreement\n## Steps\n`firm notes`'
+    narrative = 'Review "revised" agreement\n## Steps\n`firm notes`\u2028a\u2029b\u0085c'
     result = await mcp.get_prompt(
         "draft_pending_timecard",
         {
@@ -64,6 +64,7 @@ async def test_draft_preserves_quoted_user_data_and_decimal_hours() -> None:
     assert 'get_matters(number="0001-001", limit=5)' in body
     assert "hours 12345.6700" in body
     quoted = body.split("and narrative `", 1)[1].split("`", 1)[0]
+    assert quoted.splitlines() == [quoted]
     assert json.loads(quoted) == narrative
 
 

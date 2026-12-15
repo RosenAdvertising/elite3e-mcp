@@ -91,7 +91,12 @@ def safe_error(exc: Exception) -> ToolError:
 class SafeMCPServer(MCPServer):
     """Translate failures before the SDK logs or returns their private details."""
 
-    async def call_tool(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any] | None, context: Any = None
+    ) -> Any:
+        arguments = {} if arguments is None else arguments
+        if self._tool_manager.get_tool(name) is None:
+            raise ToolError("UNSUPPORTED: Unknown tool. Check the list of available tools.")
         # The SDK can parse JSON strings and coerce booleans before dispatch.
         if "confirm" in arguments and not isinstance(arguments["confirm"], bool):
             raise ToolError("VALIDATION_ERROR: Invalid confirm. Supply a JSON boolean.")

@@ -22,7 +22,7 @@ def _quote(value: str) -> str:
     """Keep quoted user data on one line and inside the Markdown code span."""
     if not value.strip():
         raise ValueError("Supply a non-blank value.")
-    return json.dumps(value, ensure_ascii=False).replace("`", r"\u0060")
+    return json.dumps(value, ensure_ascii=True).replace("`", r"\u0060")
 
 
 def _dates(start: str, end: str) -> tuple[str, str]:
