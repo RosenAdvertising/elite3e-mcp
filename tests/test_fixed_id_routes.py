@@ -73,6 +73,10 @@ async def test_body_id_cannot_retarget_route(monkeypatch, settings, tool, method
             result = await session.call_tool(
                 tool, {"data_collection": {"id": value}, "confirm": True}
             )
+        if not value:
+            assert result.is_error and "VALIDATION_ERROR" in result.content[0].text
+            assert sent == []
+            return
         assert not result.is_error
         assert len(sent) == 1
         assert sent[0].method == method

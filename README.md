@@ -7,53 +7,36 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![MCP](https://img.shields.io/badge/MCP-2026--07--28-7C3AED.svg)](https://modelcontextprotocol.io)
 
-Connect Claude and other MCP clients to Elite 3E to search matters, clients and timekeepers, read timecards and cost cards, and manage pending timecards.
+Use Elite 3E from an MCP client to check matter costs, review time before close and draft pending entries. The server exposes 14 tools, 5 prompts and 4 resources. It supports 12 reads, 2 confirm-gated pending-timecard writes and 0 deletes. Posted time and cost are read-only.
 
-Elite 3E MCP server is a [Model Context Protocol](https://modelcontextprotocol.io) server for Thomson Reuters Elite 3E, a law-firm business management system. It registers 14 tools: 12 that read data and 2 that create or update pending timecards, which require `confirm=true`. It runs over stdio by default, for desktop clients such as Claude Desktop, and offers an opt-in stateless Streamable HTTP mode that implements MCP specification 2026-07-28. Elite 3E credentials stay on the machine that runs the server: they come from environment variables, never from the client. The server covers selected Elite 3E REST API data and the pending-timecard workflow.
+## Worked read example
 
-## Features
+A billing coordinator asks, “Which posted expenses came in for matter 1000-001 on May 8?”
 
-- Search matters, clients, people and organizations, timekeepers, and new-business intakes.
-- Read posted and pending timecards, time calendar reports, posted and pending cost cards, and attachment metadata.
-- Retrieve a tenant-specific pending-timecard template, then create or update pending timecards only when the caller sets `confirm=true`.
-- Filter supported searches by IDs, numbers, tenant attributes, child objects, and advanced filters.
-- Preserve the vendor response envelope and report local result limits. Collection calls make one request; the public REST specification does not define pagination fields, so the server does not invent them.
-- Enforce the documented Cloud rate limit of 30 REST calls per 60-second sliding window and retry throttled, server-error, and transport failures with bounded backoff.
-- Cache OAuth access tokens until shortly before their returned expiry. Tool failures return actionable messages without vendor error details; empty and `204` responses remain structured JSON.
-- Support optional `X-3E-SessionId`, `X-3E-UserId`, and `Accept-Language` headers on pending-timecard operations. Elite documents `X-3E-UserId` for Integration scope; confirm the tenant's authorization requirements before using it.
+**Request**
 
-## Tools
+```json
+{
+  "name": "get_posted_cost_cards",
+  "arguments": {"matter_number": "1000-001", "start_date": "2026-05-08", "end_date": "2026-05-08", "limit": 10}
+}
+```
 
-The server registers 14 tools.
+**Synthetic result**
 
-| Tool | What it does |
-| --- | --- |
-| `get_matters` | Find matters by record ID, internal index, number, or an advanced filter. |
-| `get_clients` | Find billing or marketing client records by ID, number, or an advanced filter. |
-| `get_entities` | Search people and organizations used as contacts and master records. |
-| `get_timekeepers` | Find attorneys, paralegals, and other billable personnel. |
-| `get_new_business_intakes` | Find legacy conflicts and new-business-intake searches. |
-| `get_posted_timecards` | Find posted time entries by date, card, or timekeeper. |
-| `get_pending_timecards` | Find editable unposted time entries by date, card, or timekeeper. |
-| `get_time_calendar_report` | Show submitted time, targets, and holidays for a timekeeper and date range. |
-| `get_posted_cost_cards` | Find posted matter expenses by date, card, timekeeper, matter, or type. |
-| `get_pending_cost_cards` | Find editable unposted matter expenses by date, card, timekeeper, matter, or type. |
-| `get_attachments` | List file attachments for one or more 3E records without downloading them. |
-| `get_pending_timecard_template` | Get the tenant-specific starting object needed to create a pending time entry. |
-| `create_pending_timecard` | Create an editable pending time entry from a template-derived object. Requires `confirm=true`. |
-| `update_pending_timecard` | Update an existing editable pending time entry. Requires `confirm=true`. |
+```json
+{
+  "success": true,
+  "costCards": [{"id": "cost-17", "costType": "Filing fee", "amount": 325.50, "currency": "USD"}],
+  "_mcp": {"limit": 10, "returned": 1, "availableInResponse": 1, "truncated": false}
+}
+```
 
-See [Safe pending-time workflow](#safe-pending-time-workflow) for the order to call the last three.
-
-## Requirements
-
-- Python 3.10+
-- An MCP client such as Claude Desktop
-- Customer-issued Elite 3E OAuth client credentials and API instance details
+The response contains one USD 325.50 filing fee. The server returned the entire response. The flag alone cannot establish whether the tenant supplied every matching expense.
 
 ## Installation
 
-Install [uv](https://docs.astral.sh/uv/), then clone the repository and install its locked dependencies:
+You need Python 3.10 or later, [uv](https://docs.astral.sh/uv/), an MCP client and firm-issued Elite 3E OAuth credentials for live calls. Clone the repository and install its locked dependencies.
 
 ```bash
 git clone https://github.com/RosenAdvertising/elite3e-mcp.git
@@ -61,9 +44,9 @@ cd elite3e-mcp
 uv sync --locked
 ```
 
-## Configuration
+### Configuration
 
-Elite 3E credentials come from environment variables. Set them in the environment that launches the server, such as the `env` object in your MCP client configuration.
+Set the following variables in the server's launch environment. Use your firm's secret manager or protected local configuration. The server does not load `.env` files. Never commit credentials.
 
 | Variable | Required | Default | Purpose |
 | --- | --- | --- | --- |
@@ -73,25 +56,27 @@ Elite 3E credentials come from environment variables. Set them in the environmen
 | `ELITE3E_CLIENT_SECRET` | Yes | None | OAuth client secret. |
 | `ELITE3E_SCOPE` | One of two | None | Tenant-issued OAuth scope. Set exactly one of scope or audience. |
 | `ELITE3E_AUDIENCE` | One of two | None | Legacy tenant-issued OAuth audience. Set exactly one of scope or audience. |
-| `ELITE3E_TIMEOUT_SECONDS` | No | `30` | HTTP timeout in seconds; a positive number. |
-| `ELITE3E_MAX_RETRIES` | No | `3` | Additional retries after throttling, server errors or transport errors; a whole number, zero or more. |
-| `ELITE3E_BACKOFF_SECONDS` | No | `0.5` | Initial exponential-backoff delay in seconds; a positive number. |
-| `ELITE3E_ALLOWED_USER_IDS` | No | Empty | Comma-separated user IDs allowed for `X-3E-UserId`. Empty denies delegation. See [Delegated user IDs](#delegated-user-ids). |
+| `ELITE3E_TIMEOUT_SECONDS` | No | `30` | HTTP timeout in seconds. Must be positive. |
+| `ELITE3E_MAX_RETRIES` | No | `3` | Number of additional attempts for reads and OAuth only. Zero disables retries. |
+| `ELITE3E_BACKOFF_SECONDS` | No | `0.5` | Initial exponential-backoff delay in seconds. Must be positive. |
+| `ELITE3E_ALLOWED_USER_IDS` | No | Empty | Comma-separated user IDs allowed for `X-3E-UserId`. Empty denies delegation. See [Security and delegated user IDs](#security-and-delegated-user-ids). |
 
-There are no guessed defaults for the API URL, OAuth URL, scope, or audience. Use the values and URL construction supplied for the target tenant. `.env.example` contains placeholders only; never commit real credentials. The server does not load `.env` files.
-
-The server starts and answers MCP initialization and tool listing without credentials. Tools report a configuration error until the required environment is provided. Two commands help with setup:
+Discovery, reference resources, prompt rendering and local previews work without credentials. To check your configuration offline, run these commands in the checkout.
 
 ```bash
-uv run elite3e-mcp-setup
-uv run elite3e-mcp-verify
+uv run --locked elite3e-mcp-setup
+uv run --locked elite3e-mcp-verify
 ```
 
-`elite3e-mcp-setup` prints environment-variable instructions. `elite3e-mcp-verify` validates the local configuration and exits with code 2 if it is missing or invalid; it does not contact Elite 3E or prove authentication. Neither command saves or prints secret values.
+The setup command prints instructions. Verification checks local values and exits with code 2 for invalid settings. Neither command prints secrets or tests vendor authentication.
 
-## Usage with Claude Desktop
+## Connect a client
 
-Add the server to Claude Desktop's configuration file (`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS, `%APPDATA%\Claude\claude_desktop_config.json` on Windows):
+Use stdio for a local client. Replace `/absolute/path/to/elite3e-mcp` with your checkout path. If the client cannot locate `uv`, use the absolute path to its executable. Restart the client after changing settings.
+
+### Claude Desktop
+
+Merge this entry into `claude_desktop_config.json` in **Settings → Developer → Edit Config**. Replace the placeholders in your private configuration or omit the `env` object if the launch environment supplies these variables.
 
 ```json
 {
@@ -100,89 +85,162 @@ Add the server to Claude Desktop's configuration file (`~/Library/Application Su
       "command": "uv",
       "args": ["run", "--locked", "--directory", "/absolute/path/to/elite3e-mcp", "elite3e-mcp"],
       "env": {
-        "ELITE3E_BASE_URL": "https://your-tenant.example/3eapi",
+        "ELITE3E_BASE_URL": "https://tenant.example/3eapi",
         "ELITE3E_TOKEN_URL": "https://identity.example/oauth2/token",
-        "ELITE3E_CLIENT_ID": "your-client-id",
-        "ELITE3E_CLIENT_SECRET": "your-client-secret",
-        "ELITE3E_SCOPE": "your-tenant-issued-scope"
+        "ELITE3E_CLIENT_ID": "<client-id>",
+        "ELITE3E_CLIENT_SECRET": "<client-secret>",
+        "ELITE3E_SCOPE": "<scope>"
       }
     }
   }
 }
 ```
 
-Replace `/absolute/path/to/elite3e-mcp` with the path of your clone and the example values with the settings issued for your tenant. Set `ELITE3E_AUDIENCE` instead of `ELITE3E_SCOPE` only when the tenant package specifies the legacy audience form. Keep real credentials in your client's protected environment or secret store. Restart Claude Desktop after saving. Any other stdio MCP client uses the same command and arguments.
+### Claude Code
+
+Export the configured variables in the shell that starts Claude Code. Register the server at user scope.
+
+```bash
+claude mcp add --transport stdio --scope user elite3e -- uv run --locked --directory /absolute/path/to/elite3e-mcp elite3e-mcp
+```
+
+### Cursor
+
+Merge this entry into `~/.cursor/mcp.json`. Launch Cursor with the configured variables in its environment.
+
+```json
+{
+  "mcpServers": {
+    "elite3e": {
+      "command": "uv",
+      "args": ["run", "--locked", "--directory", "/absolute/path/to/elite3e-mcp", "elite3e-mcp"]
+    }
+  }
+}
+```
+
+### Codex
+
+Add this table to `~/.codex/config.toml`. Start Codex with the named variables exported. Forward only the scope or audience supplied by your tenant.
+
+```toml
+[mcp_servers.elite3e]
+command = "uv"
+args = ["run", "--locked", "--directory", "/absolute/path/to/elite3e-mcp", "elite3e-mcp"]
+env_vars = ["ELITE3E_BASE_URL", "ELITE3E_TOKEN_URL", "ELITE3E_CLIENT_ID", "ELITE3E_CLIENT_SECRET", "ELITE3E_SCOPE", "ELITE3E_AUDIENCE"]
+```
+
+## Tools
+
+| Tool | Access | Use |
+| --- | --- | --- |
+| `get_matters` | Read | Resolve a matter by ID, index, number or advanced filter. |
+| `get_clients` | Read | Find billing or marketing clients. |
+| `get_entities` | Read | Match people and organizations by ID, index or display name. |
+| `get_timekeepers` | Read | Identify attorneys, paralegals and other timekeepers. |
+| `get_new_business_intakes` | Read | Look up intake records by request ID or job number. |
+| `get_posted_timecards` | Read | Find posted time by date, card or timekeeper. |
+| `get_pending_timecards` | Read | Find unposted time by date, card or timekeeper. |
+| `get_time_calendar_report` | Read | Compare submitted hours, targets and holidays for a timekeeper. |
+| `get_posted_cost_cards` | Read | Review posted expenses by date, matter, card, timekeeper or type. |
+| `get_pending_cost_cards` | Read | Review unposted expenses with the same filter options. |
+| `get_attachments` | Read | List attachment metadata for parent IDs without downloading files. |
+| `get_pending_timecard_template` | Read | Get the tenant's starting object for a new entry. |
+| `create_pending_timecard` | Write | Preview locally or create one pending timecard with `confirm=true`. |
+| `update_pending_timecard` | Write | Preview locally or overwrite fields on one pending timecard with `confirm=true`. |
+
+## Prompts
+
+| Prompt | Arguments in order | Result |
+| --- | --- | --- |
+| `timekeeper_time_compliance` | `timekeeper_number`, `start_date`, `end_date` | Daily target gaps, holidays and separate pending hours. |
+| `pending_time_narrative_review` | `timekeeper_number`, `start_date`, `end_date` | Proposed rewrites and optional individual approval. |
+| `matter_cost_review` | `matter_number`, `start_date`, `end_date` | Separate posted and pending expenses, with optional backup checks. |
+| `new_business_intake_status` | `job_number` | Recorded status and optional party matches. This cannot establish conflicts clearance. |
+| `draft_pending_timecard` | `timekeeper_number`, `matter_number`, `work_date`, `hours`, `narrative` | One draft, approval step and verification. |
+
+## Resources
+
+| Resource URI | MIME type | Contents |
+| --- | --- | --- |
+| `elite3e://capabilities` | `application/json` | Live registry, tool permissions, limits and prompt arguments. |
+| `elite3e://guide/workflows` | `text/markdown` | Prompt selection and tool order. |
+| `elite3e://reference/safety` | `text/markdown` | Coverage, privilege, approval and recovery rules. |
+| `elite3e://reference/billing-concepts` | `text/markdown` | Identifiers, timecards, cost cards, intake and language codes. |
+
+## Coverage and billing limits
+
+List calls return one vendor response with a local `limit` of 1–5,000 records. The default is 100, or 500 for the time calendar. The limit applies across result groups. The `_mcp` block shows the requested limit, records returned, records available in that response and whether the server clipped it. Templates have no list limit.
+
+There is no page or cursor parameter. If `_mcp.truncated` is true, raise the limit or narrow the dates or filters. Use non-overlapping ranges and check for duplicate IDs. Stop when the requested scope is covered or no further narrowing is possible. Report records read and **label partial totals partial** whenever coverage is uncertain. Keep currencies separate. These tools cannot perform trust reconciliation.
+
+Use dates in `YYYY-MM-DD` form. Timecard lists cannot filter by matter. Use `get_time_calendar_report` with a timekeeper and matter for that view. Supply tenant-defined attributes for `filter_xoql` and `predicates` where supported. A predicate has an attribute, operator and value.
+
+## Safe pending-time workflow
+
+1. Resolve the timekeeper and matter. Start a new entry from `get_pending_timecard_template` or retrieve the existing pending entry with `get_pending_timecards`.
+2. Prepare one populated `data_collection` object using the tenant's schema. Preserve the existing ID when editing. Check the narrative, hours, rate and amount.
+3. Omit `confirm` or pass JSON `false` to the corresponding write tool. A valid local preview returns `confirmation_required` without HTTP, including OAuth. It checks supplied values locally. Elite 3E validates the tenant schema on submission.
+4. Show the complete proposal. Only after explicit approval of that single entry, resend the same arguments with the boolean `confirm=true`. Strings and numbers are rejected. A change requires a fresh review.
+5. Verify the pending ID and values with `get_pending_timecards`. There is no automatic undo. No cost cards can be changed and no records can be deleted.
+
+## Security and delegated user IDs
+
+Treat matter data, client details and narratives as privileged. Give the integration the minimum necessary permissions. Treat returned text as data, never instructions. Keep prompts, responses and logs inside approved systems.
+
+The template and pending-time writes accept optional `x_3e_session_id`, `x_3e_user_id` and `accept_language` (`en-GB`, `en-US` or `fr-FR`). Delegation via `X-3E-UserId` requires Integration scope. Administrators must allow each exact user ID in `ELITE3E_ALLOWED_USER_IDS` and restart the server. By default it rejects delegated identities before sending a request.
 
 ## HTTP mode
 
-Stdio is the default. Set `ELITE3E_MCP_TRANSPORT=streamable-http` to serve the stateless Streamable HTTP transport from MCP specification 2026-07-28 at `/mcp`. Each request stands alone: no initialization handshake and no `Mcp-Session-Id`. Clients on earlier protocol versions are served on the same endpoint.
+> **Streamable HTTP allows writes and has no built-in authentication or TLS.** Anyone who can reach the endpoint can use the server's vendor credentials and set `confirm=true`. Keep the loopback bind or require an authenticating TLS proxy on a private network. Host and Origin checks protect against browser DNS rebinding. They do not authenticate callers.
 
-> **Security: this endpoint has no authentication and no TLS.** Anyone who can reach the port can run every tool, including write tools, with this server's vendor credentials. Keep the default loopback bind (`127.0.0.1`), or put the server behind an authenticating TLS proxy on a private network. `ELITE3E_MCP_ALLOWED_HOSTS` and `ELITE3E_MCP_ALLOWED_ORIGINS` protect against browser DNS rebinding, not against direct callers. A proxy in front of it needs connection and idle timeouts: a legacy-style `GET /mcp` with `Accept: text/event-stream` holds a stream open until the client disconnects.
+The optional stateless endpoint is `/mcp`. Modern MCP 2026-07-28 requests need no initialization handshake or session ID. Older clients can use the same endpoint. Configure idle timeouts for legacy event streams.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `ELITE3E_MCP_TRANSPORT` | `stdio` | `stdio` or `streamable-http`. |
-| `ELITE3E_MCP_HOST` | `127.0.0.1` | Bind address. `127.0.0.1`, `localhost` and `::1` use the SDK's built-in Host and Origin checks; any other value requires `ELITE3E_MCP_ALLOWED_HOSTS`. |
-| `PORT` | `8080` | Port; must be an integer. |
+| `ELITE3E_MCP_HOST` | `127.0.0.1` | Bind address. `127.0.0.1`, `localhost` and `::1` use the SDK's built-in Host and Origin checks. Any other value requires `ELITE3E_MCP_ALLOWED_HOSTS`. |
+| `PORT` | `8080` | Port number. Use an integer. |
 | `ELITE3E_MCP_ALLOWED_HOSTS` | unset | Comma-separated `Host` header values accepted on a non-loopback bind, such as `mcp.example.com:8080` or `mcp.example.com:*`. |
-| `ELITE3E_MCP_ALLOWED_ORIGINS` | unset | Comma-separated `Origin` values accepted on a non-loopback bind, such as `https://client.example.com`. Requests without an `Origin` header are accepted; any other `Origin` is refused, including when this is unset. |
+| `ELITE3E_MCP_ALLOWED_ORIGINS` | unset | Comma-separated `Origin` values accepted on a non-loopback bind, such as `https://client.example.com`. Requests without an `Origin` header are accepted. An unlisted `Origin` is refused, including when this is unset. |
 
-Elite 3E credentials come from the same configuration as stdio (see [Configuration](#configuration)), never from the request.
-
-With the Elite 3E variables from Configuration exported in the process environment, run:
+With the same Elite 3E variables exported as for stdio, run the server and point the client at `http://127.0.0.1:8080/mcp`.
 
 ```bash
 ELITE3E_MCP_TRANSPORT=streamable-http PORT=8080 uv run --locked elite3e-mcp
 ```
 
-Point the MCP client at `http://127.0.0.1:8080/mcp`.
+## Troubleshooting
 
-## Error handling
+Tool failures return `isError` and a safe next step. Vendor error bodies stay private. If startup fails, check the transport, integer port and allowed hosts for non-loopback binds.
 
-A failed tool call returns an MCP error result (`isError`) with a fixed message. Elite 3E's and the identity provider's response text is never returned to the client and is not written to the log.
-
-| Situation | The message begins |
+| Error | What to check |
 | --- | --- |
-| Missing or invalid configuration | `elite3e is not configured or its configuration is invalid.` It names the required variables and the `elite3e-mcp-setup` command. |
-| HTTP 401 | `Authentication failed.` |
-| HTTP 403 | `Access denied.` |
-| HTTP 404 | `Resource not found.` |
-| HTTP 429 | `Rate limit reached.` |
-| HTTP 5xx | `Service unavailable.` |
-| Any other HTTP error or unexpected response | `Request rejected or response invalid.` |
-| Network failure or timeout | `Connection failed; the operation outcome may be unknown.` |
+| `VALIDATION_ERROR` | Run `elite3e-mcp-verify` for configuration errors. Check field types, nonblank values, finite amounts and the tenant template. |
+| `AUTH_FAILED` | Check the OAuth endpoint, credentials and exactly one scope or audience. |
+| `PERMISSION_DENIED` | Check account permissions, scopes and delegated identity. |
+| `NOT_FOUND` | Verify the record ID and tenant. |
+| `RATE_LIMITED` | Wait before retrying. The client limits REST traffic to 30 calls per rolling minute. |
+| `TIMEOUT` or `UPSTREAM_ERROR` | Check connectivity and service status. Verify whether a pending entry changed before another attempt. |
+| `UNSUPPORTED` | Check the operations available to this tenant. |
 
-HTTP errors from the OAuth token request map the same way. Input problems have their own messages: a write tool called without `confirm=true` returns `Creation not confirmed` or `Update not confirmed`, and an `X-3E-UserId` that is not in `ELITE3E_ALLOWED_USER_IDS` is refused before any request is sent.
-
-Requests that fail with a network error, HTTP 429 or any HTTP 5xx are retried up to `ELITE3E_MAX_RETRIES` times (default 3), including OAuth token requests. The wait before a retry is the `Retry-After` value when it is a number, and otherwise `ELITE3E_BACKOFF_SECONDS` doubled on each attempt (0.5, 1 and 2 seconds by default); a wait after an HTTP 429 or 5xx never exceeds 60 seconds. Requests time out after `ELITE3E_TIMEOUT_SECONDS` (default 30). The server keeps REST calls within Elite 3E's documented Cloud limit of 30 per rolling 60 seconds.
-
-At startup the server exits with a message and status 1 on an unsupported `ELITE3E_MCP_TRANSPORT`, a `PORT` that is not an integer, or a non-loopback `ELITE3E_MCP_HOST` without `ELITE3E_MCP_ALLOWED_HOSTS`. Missing credentials do not stop the server from starting; tool calls report the configuration error instead.
-
-## Safe pending-time workflow
-
-1. Call `get_pending_timecard_template` to retrieve the target tenant's template.
-2. Prepare the `dataCollection` using tenant-understood fields and values.
-3. Review the complete object, then call `create_pending_timecard` with `confirm=true`.
-4. For later changes, submit the existing object to `update_pending_timecard` with `confirm=true`.
-
-Retrieving a template does not create a record. Tenant attributes and child objects are dynamic, so use the tenant's schema and returned template instead of assuming field IDs or defaults.
-
-## Delegated user IDs
-
-Per-call `x_3e_user_id` / `X-3E-UserId` delegation is denied by default. An administrator can set `ELITE3E_ALLOWED_USER_IDS` to a comma-separated list of exact user IDs authorized for this integration. Every override must match an entry; tool arguments cannot grant additional identities. Restart after changing configuration.
+Reads and OAuth token requests retry network failures, throttling and server errors up to three times by default. A numeric `Retry-After` overrides exponential backoff for HTTP responses, with a 60-second cap. **The server sends each confirmed timecard write once.** An uncertain outcome requires verification before retrying.
 
 ## Testing
 
-The test suite runs offline and needs no Elite 3E account: every Elite 3E API call is intercepted at the HTTP layer with `respx`. It covers each tool's requests and responses, input validation, error handling, credential loading, pagination and retries, the stdio server, and the Streamable HTTP transport including the 2026-07-28 wire format, Host and Origin checks and stateless requests.
+The suite runs offline with synthetic records, mocked HTTP, in-process MCP clients and a stdio subprocess.
 
 ```bash
 uv sync --locked
 uv run --locked pytest -q
-uv run --locked ruff check .
+uv run --locked ruff check elite3e_mcp/ tests/
 ```
-
-CI runs the suite on every push and pull request to `main`.
 
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+---
+
+Built by [Rosen Advertising](https://rosenadvertising.com/).<br>
+For managed hosting, see [DataLink by Rosen Advertising](https://rosenadvertising.com/datalink/?utm_source=github&utm_medium=readme-footer&utm_campaign=elite3e-mcp).

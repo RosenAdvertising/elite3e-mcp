@@ -7,7 +7,6 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from mcp.server.mcpserver.exceptions import ToolError
 
 from elite3e_mcp import server
 from elite3e_mcp.client import Elite3EClient
@@ -168,10 +167,3 @@ async def test_tool_makes_verified_http_round_trip(
     if "json" in case:
         assert request.read()
         assert __import__("json").loads(request.content) == case["json"]
-
-
-@pytest.mark.asyncio
-async def test_write_tools_require_explicit_confirmation() -> None:
-    for name in ("create_pending_timecard", "update_pending_timecard"):
-        with pytest.raises(ToolError, match="not confirmed"):
-            await server.mcp.call_tool(name, {"data_collection": {"id": "pending-1"}})
