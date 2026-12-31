@@ -242,5 +242,5 @@ MIT. See [LICENSE](LICENSE).
 
 ---
 
-Built by [Rosen Advertising](https://rosenadvertising.com/).<br>
-For managed hosting, see [DataLink by Rosen Advertising](https://rosenadvertising.com/datalink/?utm_source=github&utm_medium=readme-footer&utm_campaign=elite3e-mcp).
+Built and maintained by [Rosen Advertising](https://rosenadvertising.com/).<br>
+Ask about hosting with [DataLink](https://rosenadvertising.com/datalink/?utm_source=github&utm_medium=readme-footer&utm_campaign=elite3e-mcp).
