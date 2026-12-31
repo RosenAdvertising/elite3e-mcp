@@ -1,6 +1,6 @@
 [project]
 name = "elite3e-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "MCP server for Elite 3E: matters, clients, timecards and cost cards"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -54,6 +54,7 @@ testpaths = ["tests"]
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+extend-exclude = ["tests/test_gold_standard_contract.py"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
